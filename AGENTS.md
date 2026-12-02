@@ -35,7 +35,7 @@ Package layout under `com.example.shoppingcart`:
 |---|---|
 | `controller` | REST controllers, global exception handler |
 | `service` | `ShoppingCartService` |
-| `repository` | Cart repository |
+| `repository` | `CartRepository`; `CartItemRepository` (read-only: no save or delete methods) |
 | `entity` | `Cart`, `CartItem` |
 | `dto` | Request and response records |
 | `event` | Event envelope and payloads, `EventPublisher`, logging implementation |
@@ -72,9 +72,9 @@ The A-n labels refer to the assumptions in [SPEC.md § 1](SPEC.md#1-functional-r
 - Read-only service methods use `@Transactional(readOnly = true)`.
 - Never call `EventPublisher` inside a request transaction.
 - `Cart` has a `@Version` field. An optimistic-lock failure, or a duplicate key when two requests create the same cart, maps to `409` (D-5).
-- Every add or remove must increment the cart version, and the event's `version` must equal the version that was persisted (D-6). Pitfalls:
-  - JPA does not increment the parent's `@Version` when only child `CartItem`s change. Force the increment explicitly.
-  - The new version value is only visible after a flush.
+- Every add or remove must increment the cart version, and the event's `version` must equal the version that was persisted (D-6).
+  - JPA does not increment the parent's `@Version` when only child `CartItem`s change. `Cart.addItem` and `Cart.removeItem` solve this by updating `updatedAt`. Always change items through these methods.
+  - The new version value is only visible after a flush. Flush before reading `cart.getVersion()` for the outbox event.
 - Do not use `@TransactionalEventListener` or in-memory application events as a replacement for the outbox.
 
 ## Outbox publishing requirements

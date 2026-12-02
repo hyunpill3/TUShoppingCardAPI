@@ -34,19 +34,27 @@
 ```
 CART 1 ──── * CART_ITEM
 
-CART                     CART_ITEM                       OUTBOX_EVENT
-- id (PK, = cartId)      - id (PK)                       - id (PK, defines publish order)
-- version (@Version)     - cart_id (FK → CART.id)        - event_id (UUID, unique)
-                         - product_id                    - event_type
-                         - quantity (int)                - cart_id
-                         - unit_price (DECIMAL, scale 2) - occurred_at
-                         UNIQUE (cart_id, product_id)    - payload (JSON text)
-                                                         - published_at (null = unpublished)
+CART                        CART_ITEM                          OUTBOX_EVENT
+- id VARCHAR(64) PK         - id UUID PK                       - id BIGINT identity PK (publish order)
+  (= client cartId)         - cart_id FK → CART.id             - event_id UUID, unique
+- version BIGINT            - product_id VARCHAR(64)           - event_type VARCHAR(50)
+  (@Version)                - quantity INT                     - cart_id VARCHAR(64)
+- created_at                - unit_price NUMERIC(19,2)         - cart_version BIGINT
+- updated_at                - created_at                       - payload CLOB (JSON text)
+                            UNIQUE (cart_id, product_id)       - created_at (= envelope occurredAt)
+                                                               - published_at (null = unpublished)
+                                                               INDEX (published_at, id)
 ```
+
+Timestamps are `TIMESTAMP WITH TIME ZONE` (Java `Instant`, UTC).
 
 - `Cart` is the aggregate root. `CartItem` rows are changed only through their `Cart`.
 - `(cart_id, product_id)` is unique, so there is one line per product per cart (A-1).
-- `CART.version` is used for optimistic locking (D-5). It is also the `version` in events (D-6). A new cart starts at version `0`. Every successful add or remove increases it by one.
+- `CART.version` is used for optimistic locking (D-5). It is also the `version` in events (D-6). A new cart starts at version `0`. Every successful add or remove increases it by one. Each item change also updates `CART.updated_at`, which makes the cart row itself change, so Hibernate increments the version even when only items changed.
+- `CART.id` is the client-supplied `cartId`, not a UUID, because clients choose cart IDs (D-4). `CART_ITEM.id` and `OUTBOX_EVENT.event_id` are UUIDs.
+- `OUTBOX_EVENT.id` is a sequential number rather than a UUID, because publishing follows its order. `cart_version` stores the envelope `version`. The envelope is assembled from the columns, and `payload` holds only the type-specific part.
+- "Published" is tracked by `published_at` alone: `null` means unpublished. The `(published_at, id)` index supports the publisher's query.
+- Line and cart totals are calculated when needed, not stored.
 - `OUTBOX_EVENT` has no foreign key to `CART`. It is an append-only log.
 - The database is H2 in file mode, stored at `./data/cartdb` (`jdbc:h2:file:./data/cartdb`). The `data/` directory is git-ignored (D-9).
 
