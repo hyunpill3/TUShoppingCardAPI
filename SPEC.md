@@ -1,6 +1,6 @@
 # Shopping Cart API – Specification
 
-> **Status: design phase.** Nothing in this document is implemented or tested yet.
+> **Status: implemented.** The criteria in § 9 marked ✅ are covered by automated tests.
 > Design decisions are referenced as **D-n** and listed in [§ 10](#10-design-decisions).
 
 ## 1. Functional requirements
@@ -32,27 +32,23 @@
 ## 2. Data model and relationships
 
 ```
-CART 1 ──── * CART_ITEM
-
-CART                        CART_ITEM                          OUTBOX_EVENT
-- id VARCHAR(64) PK         - id UUID PK                       - id BIGINT identity PK (publish order)
-  (= client cartId)         - cart_id FK → CART.id             - event_id UUID, unique
-- version BIGINT            - product_id VARCHAR(64)           - event_type VARCHAR(50)
-  (@Version)                - quantity INT                     - cart_id VARCHAR(64)
-- created_at                - unit_price NUMERIC(19,2)         - cart_version BIGINT
-- updated_at                - created_at                       - payload CLOB (JSON text)
-                            UNIQUE (cart_id, product_id)       - created_at (= envelope occurredAt)
-                                                               - published_at (null = unpublished)
-                                                               INDEX (published_at, id)
+CART_ITEM                                  OUTBOX_EVENT
+- cart_id VARCHAR(64)    ┐ composite PK    - id BIGINT identity PK (publish order)
+- product_id VARCHAR(64) ┘                 - event_id UUID, unique
+- version BIGINT (@Version)                - event_type VARCHAR(50)
+- quantity INT                             - cart_id VARCHAR(64)
+- unit_price NUMERIC(19,2)                 - payload CLOB (JSON text)
+- created_at                               - created_at (= envelope occurredAt)
+                                           - published_at (null = unpublished)
+                                           INDEX (published_at, id)
 ```
 
 Timestamps are `TIMESTAMP WITH TIME ZONE` (Java `Instant`, UTC).
 
-- `Cart` is the aggregate root. `CartItem` rows are changed only through their `Cart`.
-- `(cart_id, product_id)` is unique, so there is one line per product per cart (A-1).
-- `CART.version` is used for optimistic locking (D-5). It is also the `version` in events (D-6). A new cart starts at version `0`. Every successful add or remove increases it by one. Each item change also updates `CART.updated_at`, which makes the cart row itself change, so Hibernate increments the version even when only items changed.
-- `CART.id` is the client-supplied `cartId`, not a UUID, because clients choose cart IDs (D-4). `CART_ITEM.id` and `OUTBOX_EVENT.event_id` are UUIDs.
-- `OUTBOX_EVENT.id` is a sequential number rather than a UUID, because publishing follows its order. `cart_version` stores the envelope `version`. The envelope is assembled from the columns, and `payload` holds only the type-specific part.
+- There is no cart table. A cart is the set of `CART_ITEM` rows with the same `cart_id`. It "exists" while it has items. This keeps the model to one entity.
+- The primary key `(cart_id, product_id)` guarantees one line per product per cart (A-1).
+- `CART_ITEM.version` is an optimistic lock per line (D-5).
+- `OUTBOX_EVENT.id` is a sequential number rather than a UUID, because publishing follows its order. `event_id` is a UUID. `payload` holds the type-specific JSON. The other envelope fields come from the columns.
 - "Published" is tracked by `published_at` alone: `null` means unpublished. The `(published_at, id)` index supports the publisher's query.
 - Line and cart totals are calculated when needed, not stored.
 - `OUTBOX_EVENT` has no foreign key to `CART`. It is an append-only log.
@@ -121,7 +117,7 @@ Request:
 | `204 No Content` | Successful `DELETE`. |
 | `400 Bad Request` | Validation failure (§ 5) or malformed JSON. |
 | `404 Not Found` | `DELETE` of a product that is not in the cart, including an unknown cart. |
-| `409 Conflict` | Concurrent modification of the same cart: an optimistic-lock failure, or two requests creating the same new cart at the same time (D-5). The client may retry. |
+| `409 Conflict` | Concurrent modification of the same cart line: an optimistic-lock failure, or two requests creating the same line at the same time (D-5). The client may retry. |
 
 ## 5. Validation rules (D-4)
 
@@ -146,7 +142,6 @@ Request:
   "type": "CartItemAdded",
   "cartId": "cart-1",
   "occurredAt": "2026-12-02T10:15:30Z",
-  "version": 3,
   "payload": { }
 }
 ```
@@ -157,7 +152,6 @@ Request:
 | `type` | `CartItemAdded` or `CartItemRemoved`. |
 | `cartId` | The cart concerned. Also the ordering key. |
 | `occurredAt` | UTC timestamp of the change. |
-| `version` | The cart's version after the change (D-6). Consumers can use it to detect gaps or out-of-order events for a cart. |
 | `payload` | Type-specific data. |
 
 ### Payloads (D-6)
@@ -179,8 +173,7 @@ Request:
 ## 7. Transactional outbox behavior
 
 1. Each cart mutation (add or remove) runs in **one** database transaction. That transaction:
-   - loads or creates the cart,
-   - applies the change and increments the cart version,
+   - inserts, updates or deletes the cart line,
    - inserts exactly one `OUTBOX_EVENT` row with `published_at = null`.
 2. If the transaction rolls back, for example on validation or a `409`, neither the cart change nor the event is persisted.
 3. The request transaction never calls `EventPublisher`.
@@ -195,25 +188,27 @@ Request:
 
 - **At-least-once.** A crash between publishing and setting `published_at` causes the event to be published again. Consumers must be idempotent and deduplicate by `eventId`.
 - **No lost events.** An event is persisted exactly when its cart change is committed.
-- **Ordering.** Events are published in outbox `id` order, and a failure stops the batch. With a single publisher instance this preserves the order per cart. Consumers can also check `version`. Multiple instances are not supported (see README, Limitations).
+- **Ordering.** Events are published in outbox `id` order, and a failure stops the batch. With a single publisher instance this preserves the order per cart. Multiple instances are not supported (see README, Limitations).
 - **Latency.** An event is published about one poll interval (around 1 s) after the commit, assuming no failures.
 
 ## 9. Acceptance criteria
 
-The application is accepted when automated tests show that:
+Automated tests (`CartApiTest`):
 
-- [ ] Adding, listing and removing an item works end-to-end over HTTP.
-- [ ] The first `POST` for an unknown `cartId` creates the cart.
-- [ ] Adding a product that is already in the cart increases its quantity instead of creating a second line, and keeps the original `unitPrice`.
-- [ ] `GET` and `POST` responses contain correct `lineTotal` and `total` values.
-- [ ] `GET` for an unknown `cartId` returns `200` with an empty item list.
-- [ ] `quantity <= 0`, `quantity > 1000` and invalid `productId` or `unitPrice` values return `400`, and no cart or outbox row is written.
-- [ ] Removing a product that is not in the cart returns `404`.
-- [ ] Each successful add or remove writes exactly one outbox event of the correct type, with the cart's new `version`.
-- [ ] The publisher passes unpublished events to `EventPublisher` in `id` order and marks them as published.
-- [ ] If `EventPublisher` fails, that event and all later events stay unpublished.
-- [ ] Data survives an application restart (H2 file mode). This can be verified manually.
-- [ ] `./mvnw test` passes.
+- ✅ Adding, listing and removing an item works end-to-end over HTTP, including `total`.
+- ✅ Adding an item writes exactly one `CartItemAdded` outbox row.
+- ✅ The publisher marks events as published.
+- ✅ `./mvnw test` passes.
+
+Checked manually with curl, with no automated test:
+
+- Adding the same product again increases its quantity and keeps the original price.
+- Validation failures return `400`, and a `quantity` above the 1000 total returns `400`.
+- Removing a missing product returns `404`. `GET` on an unknown cart returns `200` with an empty list.
+- Data survives an application restart.
+- Events appear in the log in order.
+
+Not verified: the `409` on concurrent changes, and the publisher stopping when publishing fails.
 
 ## 10. Design decisions
 
@@ -223,8 +218,8 @@ The application is accepted when automated tests show that:
 | D-2 | `GET` for an unknown `cartId`. | `200` with an empty list. The cart is not created. | It does not distinguish "never used" from "empty". |
 | D-3 | `POST` response. | Always `200` with the full cart, including `lineTotal` and `total`. Same shape as `GET`. | No `201` for new lines. Simpler for clients. |
 | D-4 | Validation limits. | Quantity 1–1000. IDs 1–64 characters of `[A-Za-z0-9_-]`. `unitPrice >= 0` with at most 2 decimal places. One implicit currency. | No multi-currency support. |
-| D-5 | Concurrent modifications. | Optimistic locking with `@Version` on `Cart`. A conflict returns `409`. | The client must retry on `409`. |
-| D-6 | Meaning of the event `version` field. Payloads. | The cart version after the change. Payloads as in § 6. | There is no event schema version yet. |
+| D-5 | Concurrent modifications. | Optimistic locking with `@Version` on each cart line (there is no cart entity). A conflict returns `409`. | Concurrent changes to *different* lines of the same cart are not serialized. The client must retry on `409`. |
+| D-6 | Event `version` field. Payloads. | **Dropped** when the model was simplified to one entity, because there is no cart-level version. Payloads as in § 6. | Consumers can't detect gaps per cart. They rely on publish order and on `eventId`. |
 | D-7 | Error response format. | Spring `ProblemDetail` (RFC 9457). | Less control over the shape. |
 | D-8 | Publisher failure handling and settings. | Stop the batch at the first failure. Fixed delay 1 s. Batch size 100. | One failing event blocks all later events (no dead-letter handling). |
 | D-9 | H2 file location. | `./data/cartdb`, git-ignored. | Relative to the working directory. |

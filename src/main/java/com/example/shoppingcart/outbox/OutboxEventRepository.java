@@ -6,6 +6,7 @@ import java.util.List;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> {
 
-    /** Next batch of unpublished events in publish order (batch size 100, D-8). */
     List<OutboxEvent> findTop100ByPublishedAtIsNullOrderByIdAsc();
+
+    List<OutboxEvent> findByCartIdOrderByIdAsc(String cartId);
 }

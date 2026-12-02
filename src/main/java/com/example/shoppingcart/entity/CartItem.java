@@ -1,47 +1,32 @@
 package com.example.shoppingcart.entity;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.ForeignKey;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
- * One product line in a cart. Created and changed only through {@link Cart}.
+ * One product line in a cart. A cart has no row of its own: it exists while it has items.
  */
 @Entity
-@Table(
-        name = "cart_item",
-        uniqueConstraints = @UniqueConstraint(
-                name = "uk_cart_item_cart_product",
-                columnNames = {"cart_id", "product_id"}))
+@Table(name = "cart_item")
 public class CartItem {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+    @EmbeddedId
+    private CartItemId id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "cart_id", nullable = false, foreignKey = @ForeignKey(name = "fk_cart_item_cart"))
-    private Cart cart;
-
-    @Column(name = "product_id", nullable = false, length = 64)
-    private String productId;
+    /** Optimistic lock: concurrent updates of the same line fail with 409 (D-5). */
+    @Version
+    private Long version;
 
     @Column(nullable = false)
     private int quantity;
 
-    /** Two decimal places (D-4); 19 digits is far above any realistic price. */
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal unitPrice;
 
@@ -52,33 +37,28 @@ public class CartItem {
         // for JPA
     }
 
-    CartItem(Cart cart, String productId, int quantity, BigDecimal unitPrice) {
-        this.cart = cart;
-        this.productId = productId;
+    public CartItem(String cartId, String productId, int quantity, BigDecimal unitPrice) {
+        this.id = new CartItemId(cartId, productId);
         this.quantity = quantity;
-        this.unitPrice = unitPrice;
+        // Validated to at most 2 decimals, so this never rounds.
+        this.unitPrice = unitPrice.setScale(2, RoundingMode.UNNECESSARY);
         this.createdAt = Instant.now();
     }
 
-    void increaseQuantity(int amount) {
+    public void increaseQuantity(int amount) {
         this.quantity = Math.addExact(this.quantity, amount);
     }
 
-    /** unitPrice x quantity. Not stored; always derived. */
     public BigDecimal getLineTotal() {
         return unitPrice.multiply(BigDecimal.valueOf(quantity));
     }
 
-    public UUID getId() {
-        return id;
-    }
-
-    public Cart getCart() {
-        return cart;
+    public String getCartId() {
+        return id.cartId();
     }
 
     public String getProductId() {
-        return productId;
+        return id.productId();
     }
 
     public int getQuantity() {
@@ -87,9 +67,5 @@ public class CartItem {
 
     public BigDecimal getUnitPrice() {
         return unitPrice;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
     }
 }

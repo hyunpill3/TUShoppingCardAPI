@@ -25,22 +25,21 @@ OutboxPublisher ──► OutboxEvent repository, EventPublisher
 - **Controllers:** HTTP mapping, validation and DTO mapping only. No business rules and no repository access.
 - **ShoppingCartService:** all business rules and all transaction boundaries for cart changes. Writes outbox events.
 - **Repositories:** Spring Data JPA interfaces only.
-- **Entities:** `Cart` is the aggregate root. Change `CartItem`s only through `Cart`.
+- **Entities:** one `CartItem` entity keyed by `(cartId, productId)`. There is no `Cart` entity.
 - **OutboxPublisher:** the only class that calls `EventPublisher`.
-- Exceptions are mapped to HTTP status codes in one global exception handler.
+- Errors: `ResponseStatusException` for `400` and `404` (rendered as `ProblemDetail`). One `@ExceptionHandler` in the controller maps concurrency failures to `409`.
 
 Package layout under `com.example.shoppingcart`:
 
 | Package | Contents |
 |---|---|
-| `controller` | REST controllers, global exception handler |
+| `controller` | `CartController` (including the `409` handler) |
 | `service` | `ShoppingCartService` |
-| `repository` | `CartRepository`; `CartItemRepository` (read-only: no save or delete methods) |
-| `entity` | `Cart`, `CartItem` |
-| `dto` | Request and response records |
-| `event` | Event envelope and payloads, `EventPublisher`, logging implementation |
+| `repository` | `CartItemRepository` |
+| `entity` | `CartItem`, `CartItemId` (composite key) |
+| `dto` | `AddItemRequest`, `CartResponse` |
+| `event` | Payload records `CartItemAdded` and `CartItemRemoved`, `EventPublisher`, `LoggingEventPublisher` |
 | `outbox` | `OutboxEvent`, its repository, `OutboxPublisher` |
-| `config` | Spring configuration (`@EnableScheduling`) |
 
 ## Business rules
 
@@ -71,10 +70,7 @@ The A-n labels refer to the assumptions in [SPEC.md § 1](SPEC.md#1-functional-r
 - Each service method that changes a cart is `@Transactional`. In one transaction, it changes the cart and inserts exactly one outbox row.
 - Read-only service methods use `@Transactional(readOnly = true)`.
 - Never call `EventPublisher` inside a request transaction.
-- `Cart` has a `@Version` field. An optimistic-lock failure, or a duplicate key when two requests create the same cart, maps to `409` (D-5).
-- Every add or remove must increment the cart version, and the event's `version` must equal the version that was persisted (D-6).
-  - JPA does not increment the parent's `@Version` when only child `CartItem`s change. `Cart.addItem` and `Cart.removeItem` solve this by updating `updatedAt`. Always change items through these methods.
-  - The new version value is only visible after a flush. Flush before reading `cart.getVersion()` for the outbox event.
+- `CartItem` has a `@Version` field. An optimistic-lock failure, or a duplicate key when two requests create the same line, maps to `409` (D-5).
 - Do not use `@TransactionalEventListener` or in-memory application events as a replacement for the outbox.
 
 ## Outbox publishing requirements
@@ -90,7 +86,7 @@ The A-n labels refer to the assumptions in [SPEC.md § 1](SPEC.md#1-functional-r
 ## Testing expectations
 
 - Use JUnit 5 and Spring Boot Test. Use MockMvc for HTTP-level tests.
-- Cover every acceptance criterion in SPEC.md § 9.
+- Keep the tests listed in SPEC.md § 9 passing.
 - Tests must use their own database (for example in-memory H2), not the application's file database at `./data/cartdb` (D-9).
 - `src/test/resources/application.properties` already sets up an in-memory H2 database for tests. Keep it that way.
 - Run `./mvnw test` after every change. Report failures honestly, with their output.

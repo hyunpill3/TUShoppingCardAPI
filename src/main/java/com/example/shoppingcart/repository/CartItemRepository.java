@@ -1,19 +1,14 @@
 package com.example.shoppingcart.repository;
 
 import com.example.shoppingcart.entity.CartItem;
-import org.springframework.data.repository.Repository;
+import com.example.shoppingcart.entity.CartItemId;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
 
-/**
- * Read-only access to cart items. Deliberately has no save/delete methods:
- * items are created, changed and removed only through the {@code Cart} aggregate.
- */
-public interface CartItemRepository extends Repository<CartItem, UUID> {
+public interface CartItemRepository extends JpaRepository<CartItem, CartItemId> {
 
-    List<CartItem> findByCart_IdOrderByCreatedAtAsc(String cartId);
-
-    Optional<CartItem> findByCart_IdAndProductId(String cartId, String productId);
+    @Query("select i from CartItem i where i.id.cartId = :cartId order by i.createdAt")
+    List<CartItem> findByCartId(String cartId);
 }
