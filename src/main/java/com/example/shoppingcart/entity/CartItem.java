@@ -46,15 +46,11 @@ public class CartItem {
     }
 
     public void increaseQuantity(int amount) {
-        this.quantity = Math.addExact(this.quantity, amount);
+        this.quantity += amount;
     }
 
     public BigDecimal getLineTotal() {
         return unitPrice.multiply(BigDecimal.valueOf(quantity));
-    }
-
-    public String getCartId() {
-        return id.cartId();
     }
 
     public String getProductId() {

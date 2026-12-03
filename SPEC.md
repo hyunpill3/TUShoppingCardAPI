@@ -51,7 +51,7 @@ Timestamps are `TIMESTAMP WITH TIME ZONE` (Java `Instant`, UTC).
 - `OUTBOX_EVENT.id` is a sequential number rather than a UUID, because publishing follows its order. `event_id` is a UUID. `payload` holds the type-specific JSON. The other envelope fields come from the columns.
 - "Published" is tracked by `published_at` alone: `null` means unpublished. The `(published_at, id)` index supports the publisher's query.
 - Line and cart totals are calculated when needed, not stored.
-- `OUTBOX_EVENT` has no foreign key to `CART`. It is an append-only log.
+- `OUTBOX_EVENT` has no foreign key to `CART_ITEM`. It is an append-only log.
 - The database is H2 in file mode, stored at `./data/cartdb` (`jdbc:h2:file:./data/cartdb`). The `data/` directory is git-ignored (D-9).
 
 ## 3. API
@@ -104,10 +104,12 @@ Request:
   "type": "about:blank",
   "title": "Bad Request",
   "status": 400,
-  "detail": "quantity must be between 1 and 1000",
+  "detail": "resulting quantity must not exceed 1000",
   "instance": "/carts/cart-1/items"
 }
 ```
+
+Request-body validation failures (Bean Validation) return the same shape with `"detail": "Validation failure"`.
 
 ## 4. HTTP status codes
 
@@ -188,7 +190,7 @@ Request:
 
 - **At-least-once.** A crash between publishing and setting `published_at` causes the event to be published again. Consumers must be idempotent and deduplicate by `eventId`.
 - **No lost events.** An event is persisted exactly when its cart change is committed.
-- **Ordering.** Events are published in outbox `id` order, and a failure stops the batch. With a single publisher instance this preserves the order per cart. Multiple instances are not supported (see README, Limitations).
+- **Ordering.** Events are published in outbox `id` order, and a failure stops the batch. With a single publisher instance this preserves the order per cart. Multiple instances are not supported (see README, Design and trade-offs).
 - **Latency.** An event is published about one poll interval (around 1 s) after the commit, assuming no failures.
 
 ## 9. Acceptance criteria

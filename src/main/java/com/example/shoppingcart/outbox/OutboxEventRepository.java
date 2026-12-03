@@ -7,6 +7,4 @@ import java.util.List;
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> {
 
     List<OutboxEvent> findTop100ByPublishedAtIsNullOrderByIdAsc();
-
-    List<OutboxEvent> findByCartIdOrderByIdAsc(String cartId);
 }

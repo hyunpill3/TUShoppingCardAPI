@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -58,7 +59,7 @@ class CartApiTest {
 
         addItem(cartId, "sku-1", 2, "19.99");
 
-        List<OutboxEvent> events = outbox.findByCartIdOrderByIdAsc(cartId);
+        List<OutboxEvent> events = eventsFor(cartId);
         assertThat(events).hasSize(1);
         assertThat(events.get(0).getEventType()).isEqualTo("CartItemAdded");
         assertThat(events.get(0).getPayload()).contains("\"productId\":\"sku-1\"", "\"resultingQuantity\":2");
@@ -73,10 +74,10 @@ class CartApiTest {
 
         publisher.publishPending();
 
-        assertThat(outbox.findByCartIdOrderByIdAsc(cartId))
+        assertThat(eventsFor(cartId))
                 .extracting(OutboxEvent::getEventType)
                 .containsExactly("CartItemAdded", "CartItemRemoved");
-        assertThat(outbox.findByCartIdOrderByIdAsc(cartId))
+        assertThat(eventsFor(cartId))
                 .allSatisfy(event -> assertThat(event.getPublishedAt()).isNotNull());
     }
 
@@ -87,6 +88,13 @@ class CartApiTest {
                                 {"productId":"%s","quantity":%d,"unitPrice":%s}
                                 """.formatted(productId, quantity, unitPrice)))
                 .andExpect(status().isOk());
+    }
+
+    /** Outbox rows for one cart, in publish (id) order. */
+    private List<OutboxEvent> eventsFor(String cartId) {
+        return outbox.findAll(Sort.by("id")).stream()
+                .filter(event -> event.getCartId().equals(cartId))
+                .toList();
     }
 
     /** Tests share one in-memory database, so each uses its own cart. */
