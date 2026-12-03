@@ -23,6 +23,7 @@ How I used an AI coding assistant (Claude Code) on this assessment: what I asked
 | 4 | Stop designing, get a working app: REST API, outbox + `@Scheduled` publisher, exactly three tests, README | Outbox publisher, logging `EventPublisher`, three `CartApiTest` cases | **I cut the scope.** The two-entity model was more than the requirements needed. I replaced `Cart` + `CartItem` with one `CartItem` keyed by `(cartId, productId)`, and dropped Flyway. As a result, the lock is per line (D-5) and the event `version` was dropped (D-6). | More tests and optional features: moved to README "Future improvements" to stay within the time budget. |
 | 5 | Review code, config and docs for anything unnecessary | Removed an unused getter, a redundant overflow check, a test-only repository query and a redundant test setting. Fixed stale SPEC references. | – | Narrowing the `409` handler and de-duplicating the 1000 limit. Both are low value at this size; noted as follow-ups. |
 | 6 | Is this complete? | The assessment: requirements met. Gaps: no remote yet, thin verification of my own assumptions, and this log missing steps 0 and 0b | – | – |
+| 7 | Add tests for my own assumptions | Three tests: re-add keeps the price, invalid quantity returns `400` and changes nothing, removing a missing product returns `404` | I relaxed my earlier "exactly three tests" rule, because these behaviors were only checked by hand. | A `409` concurrency test: it needs threads or a race setup and costs more time than it is worth here. It stays listed as unverified. |
 
 ## Where I corrected or overruled the AI
 
@@ -34,7 +35,7 @@ How I used an AI coding assistant (Claude Code) on this assessment: what I asked
 
 ## How AI output was verified
 
-- `./mvnw test` after every change (3 tests; see SPEC.md § 9).
+- `./mvnw test` after every change (6 tests; see SPEC.md § 9).
 - Manual curl run against `./mvnw spring-boot:run`:
   - every endpoint and error status
   - price kept on re-add

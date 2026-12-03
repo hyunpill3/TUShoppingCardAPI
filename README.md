@@ -20,10 +20,13 @@ On Windows without Git Bash, use `mvnw.cmd spring-boot:run`. The app listens on 
 ./mvnw test
 ```
 
-`CartApiTest` covers three cases:
+`CartApiTest` covers six cases:
 - add → list → remove over HTTP
 - adding an item writes exactly one outbox row
 - the publisher marks events as published
+- re-adding a product increases its quantity and keeps the original price
+- an invalid quantity (≤ 0, or a total above 1000) returns `400` and changes nothing
+- removing a product that isn't in the cart returns `404`
 
 Tests use an in-memory H2 database.
 
@@ -136,5 +139,5 @@ The stack is Java 21, Spring Boot 3.5 (Web, Data JPA, Validation), H2, JUnit 5 a
 - **Event metadata.** A cart-level version (needs a `Cart` entity) so consumers can detect gaps, plus an event schema version.
 - **Idempotent `POST`.** An `Idempotency-Key` header, so retries don't add the quantity twice.
 - **API features.** A `PATCH` to change quantities, checkout (the event payment would react to), multi-currency, and catalog-owned prices.
-- **More tests.** The `409` behavior, the publisher stopping on failure, and the validation edge cases (these were only checked by hand with curl).
+- **More tests.** The `409` behavior, the publisher stopping on failure, and the ID and price validation rules (these were only checked by hand with curl, or not at all).
 - **Schema migrations.** Flyway or Liquibase, plus authentication.

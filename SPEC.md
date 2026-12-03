@@ -200,13 +200,15 @@ Automated tests (`CartApiTest`):
 - ✅ Adding, listing and removing an item works end-to-end over HTTP, including `total`.
 - ✅ Adding an item writes exactly one `CartItemAdded` outbox row.
 - ✅ The publisher marks events as published.
+- ✅ Adding the same product again increases its quantity and keeps the original price (A-1, D-1).
+- ✅ A `quantity` of 0 or less, or a resulting quantity above 1000, returns `400` and writes nothing (A-6, D-4).
+- ✅ Removing a product that is not in the cart returns `404` and writes no event (A-5).
 - ✅ `./mvnw test` passes.
 
 Checked manually with curl, with no automated test:
 
-- Adding the same product again increases its quantity and keeps the original price.
-- Validation failures return `400`, and a `quantity` above the 1000 total returns `400`.
-- Removing a missing product returns `404`. `GET` on an unknown cart returns `200` with an empty list.
+- Other validation failures (IDs, price) return `400`.
+- `GET` on an unknown cart returns `200` with an empty list.
 - Data survives an application restart.
 - Events appear in the log in order.
 

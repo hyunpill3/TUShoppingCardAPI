@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.util.List;
 import java.util.UUID;
@@ -81,13 +82,54 @@ class CartApiTest {
                 .allSatisfy(event -> assertThat(event.getPublishedAt()).isNotNull());
     }
 
+    @Test
+    void reAddingAProductIncreasesQuantityAndKeepsOriginalPrice() throws Exception {
+        String cartId = newCartId();
+        addItem(cartId, "sku-1", 2, "19.99");
+
+        postItem(cartId, "sku-1", 1, "5.00")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].quantity").value(3))
+                .andExpect(jsonPath("$.items[0].unitPrice").value(19.99))
+                .andExpect(jsonPath("$.total").value(59.97));
+    }
+
+    @Test
+    void invalidQuantityReturns400AndChangesNothing() throws Exception {
+        String cartId = newCartId();
+
+        postItem(cartId, "sku-1", 0, "1.00").andExpect(status().isBadRequest());
+        postItem(cartId, "sku-1", -1, "1.00").andExpect(status().isBadRequest());
+
+        addItem(cartId, "sku-1", 1000, "1.00");
+        postItem(cartId, "sku-1", 1, "1.00").andExpect(status().isBadRequest());
+
+        mvc.perform(get("/carts/{cartId}/items", cartId))
+                .andExpect(jsonPath("$.items[0].quantity").value(1000));
+        assertThat(eventsFor(cartId)).hasSize(1);
+    }
+
+    @Test
+    void removingAMissingProductReturns404() throws Exception {
+        String cartId = newCartId();
+        addItem(cartId, "sku-1", 1, "1.00");
+
+        mvc.perform(delete("/carts/{cartId}/items/{productId}", cartId, "sku-2"))
+                .andExpect(status().isNotFound());
+        assertThat(eventsFor(cartId)).hasSize(1);
+    }
+
     private void addItem(String cartId, String productId, int quantity, String unitPrice) throws Exception {
-        mvc.perform(post("/carts/{cartId}/items", cartId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"productId":"%s","quantity":%d,"unitPrice":%s}
-                                """.formatted(productId, quantity, unitPrice)))
-                .andExpect(status().isOk());
+        postItem(cartId, productId, quantity, unitPrice).andExpect(status().isOk());
+    }
+
+    private ResultActions postItem(String cartId, String productId, int quantity, String unitPrice) throws Exception {
+        return mvc.perform(post("/carts/{cartId}/items", cartId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"productId":"%s","quantity":%d,"unitPrice":%s}
+                        """.formatted(productId, quantity, unitPrice)));
     }
 
     /** Outbox rows for one cart, in publish (id) order. */
